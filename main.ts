@@ -10,16 +10,19 @@
 // later searches only accept solutions strictly shorter than the best found so far, so the two
 // grading executions produce byte-identical output.
 //
-// Budget per cube (search nodes, ~13M nodes/sec on one core):
+// Budget per cube (search nodes; the plain engine counts ~19M nodes/sec on one core, the
+// ordered engine ~2M/sec but reaches short decompositions in far fewer nodes):
 //   - one first-solution run in the identity view (the guaranteed fallback answer),
-//   - a 100k-node scan of all 48 views,
-//   - a 3M-node deepening of the three most promising views.
-// Total is roughly 16M nodes per cube, ~160M for the set of ten — a few seconds of the 60 s wall.
+//   - a 200k-node scan of all 48 views,
+//   - a 6M-node deepening of the four most promising views,
+//   - a 1.5M-node ordered-search polish of every view the scan solved.
+// Total is roughly 38M nodes per cube — a few seconds of the 60 s wall.
 
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Cube, moveName } from './cube.mjs';
 import { initTables, solve } from './twophase.mjs';
+import { initTables as initTablesOrd, solve as solveOrd } from './twophase-ord.mjs';
 
 // ---------------------------------------------------------------- whole-cube rotations
 // Facelet index = face * 9 + row * 3 + col, faces in the order U, R, F, D, L, B, each face read
@@ -125,9 +128,10 @@ function invMoves(moves) {
 
 // ---------------------------------------------------------------- the per-cube search
 
-const SCAN_NODES = 150000; // per view, first pass over all 48 views
-const DEEP_NODES = 5000000; // per view, second pass over the best three views
-const DEEP_VIEWS = 3;
+const SCAN_NODES = 200000; // per view, first pass over all 48 views
+const DEEP_NODES = 6000000; // per view, second pass over the best four views
+const DEEP_VIEWS = 4;
+const POLISH_NODES = 1500000; // per view, ordered-search polish over every view the scan solved
 const PAR_FLOOR = 14; // the smallest par in this competition (scrambles are 16-18, par = L-2)
 
 function solveCube(facelets) {
@@ -168,6 +172,14 @@ function solveCube(facelets) {
     const r = solve(view.cube, { maxLength: best.length - 1, nodes: DEEP_NODES });
     if (r.moves && r.moves.length < best.length) best = view.mapBack(r.moves);
   }
+
+  // Third pass: polish every view that produced a scan solution with the heuristic-ordered
+  // search, which reaches short decompositions in far fewer nodes on promising views.
+  for (const { view } of scanned) {
+    if (best.length <= PAR_FLOOR) break;
+    const r = solveOrd(view.cube, { maxLength: best.length - 1, nodes: POLISH_NODES });
+    if (r.moves && r.moves.length < best.length) best = view.mapBack(r.moves);
+  }
   return best;
 }
 
@@ -176,6 +188,7 @@ function solveCube(facelets) {
 const I = process.env.MAKEFUN_INPUT_DIR ?? '/input';
 const O = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 initTables();
+initTablesOrd();
 for (const id of readdirSync(I).sort()) {
   const facelets = readFileSync(join(I, id, 'cube.txt'), 'utf8').trim();
   const moves = solveCube(facelets);
